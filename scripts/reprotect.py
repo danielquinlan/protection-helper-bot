@@ -452,7 +452,8 @@ class ProtectionManager:
         the list of pages with active protections based on their expiration timestamps.
         """
         # rate limit queries
-        self.update_rate_limit.throttle()
+        if not self.backtest:
+            self.update_rate_limit.throttle()
 
         # update page protections
         count = 0
@@ -563,7 +564,8 @@ class ProtectionManager:
         str: Title of the page with the oldest expired protection, or None if no such page exists.
         """
         if not self.page_protections:
-            self.find_rate_limit.throttle()
+            if not self.backtest:
+                self.find_rate_limit.throttle()
             return None
 
         oldest_page = min(self.page_protections, key=lambda k: self.page_protections[k][1])
@@ -576,7 +578,7 @@ class ProtectionManager:
 
         time_until_expiry = self.page_protections[oldest_page][1] - current_time
         waited = False
-        if 0 < time_until_expiry < self.find_rate_limit.delay.total_seconds():
+        if not self.backtest and 0 < time_until_expiry < self.find_rate_limit.delay.total_seconds():
             logging.info(f"sleeping {time_until_expiry:.2f} seconds until protection expires: {oldest_page}")
             time.sleep(time_until_expiry)
             current_time = int(time.time())
@@ -586,7 +588,8 @@ class ProtectionManager:
             logging.info(f"oldest: title = {oldest_page}, current_time = {current_time}, position = {self.logs.position}, protections = {self.page_protections[oldest_page]}")
             return oldest_page
 
-        self.find_rate_limit.throttle()
+        if not self.backtest:
+            self.find_rate_limit.throttle()
         return None
 
     def evaluate_protection_restoration(self, expired_title):
