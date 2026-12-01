@@ -41,6 +41,7 @@ LOOKBACK_INTERVAL = timedelta(days=731) # log period to review
 RECENT_INTERVAL = timedelta(days=30) # act on protections that have expired within this period
 MINIMUM_DURATION = timedelta(days=1) # minimum duration required for reprotection
 DRY_RUN = os.getenv('REPROTECT_DRY_RUN', 'true').lower() != 'false' # no actions by default
+HEARTBEAT = os.getenv('REPROTECT_HEARTBEAT', '').strip().rstrip('/') or None # heartbeat prefix
 
 
 # timezone and logging
@@ -326,7 +327,7 @@ class ProtectionLogs:
         tuple: (log_data, details) if the log is valid.
         None: If the log is malformed, incomplete, or cannot be processed.
 
-        Handles various log actions including 'unprotect', 'protect', and 'move_prot'. 
+        Handles various log actions including 'unprotect', 'protect', and 'move_prot'.
         Supports parsing different log formats and logs errors for malformed or incomplete logs.
         """
         try:
@@ -466,8 +467,8 @@ class ProtectionManager:
                 # simulated current time
                 self.backtest_time = ProtectionFunctions.iso_to_timestamp(log['timestamp'])
                 # process all available expirations
-                while expired := manager.find_next_expired_protection():
-                    manager.evaluate_protection_restoration(expired)
+                while expired := self.find_next_expired_protection():
+                    self.evaluate_protection_restoration(expired)
 
             # unprotection
             if log['action'] == 'unprotect':
@@ -563,6 +564,8 @@ class ProtectionManager:
         Returns:
         str: Title of the page with the oldest expired protection, or None if no such page exists.
         """
+        self.heartbeat()
+
         if not self.page_protections:
             if not self.backtest:
                 self.find_rate_limit.throttle()
@@ -801,6 +804,31 @@ class ProtectionManager:
         logging.info(f"skipping due to conditions being unmet: {expired_title}");
         return False
 
+    def heartbeat(self):
+        """Update site heartbeat using timestamped watchlist entries."""
+        if not HEARTBEAT or self.backtest:
+            return
+
+        prefix = HEARTBEAT.rstrip('/') + '/'
+        title = f'{prefix}{int(time.time())}'
+
+        try:
+            # add the new timestamp
+            result = self.site.watch(title, expiry='infinite')
+
+            # find and remove previous entries
+            old_pages = []
+            for page in self.site.watched_pages(force=True):
+                page_title = page.title()
+                if page_title.startswith(prefix) and page_title != title:
+                    if page_title[len(prefix):].isdigit():
+                        old_pages.append(page)
+            if old_pages:
+                self.site.watch(old_pages, unwatch=True)
+            logging.info(f"heartbeat watch: {title} | result={result}")
+        except Exception as e:
+            logging.warning(f'heartbeat update failed: {e}')
+
     def process_expirations(self):
         # handle protection expirations
         while True:
@@ -811,14 +839,13 @@ class ProtectionManager:
             while expired := self.find_next_expired_protection():
                 self.evaluate_protection_restoration(expired)
 
-
 if __name__ == "__main__":
     try:
         args = parse_args()
         site = login()
         manager = ProtectionManager(site, backtest=args.backtest, future_days=args.future)
 
-        logging.info(f"starting: DRY_RUN={DRY_RUN} | LOOKBACK_INTERVAL={LOOKBACK_INTERVAL} | RECENT_INTERVAL={RECENT_INTERVAL} | args={args}")
+        logging.info(f"starting: DRY_RUN={DRY_RUN} | HEARTBEAT={HEARTBEAT} | LOOKBACK_INTERVAL={LOOKBACK_INTERVAL} | RECENT_INTERVAL={RECENT_INTERVAL} | Python={sys.version.split()[0]} | Pywikibot={pywikibot.__version__} | args={args}")
         manager.process_expirations()
     except Exception as e:
         logging.error(f"unhandled exception: {e}")
